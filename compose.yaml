@@ -1,0 +1,43 @@
+# goonstation-builder
+#
+#   cp .env.example .env    # then fill in the tokens and BUILDER_BIND
+#   docker compose up -d
+#
+# Without BUILDER_IMAGE it builds the image from this checkout (rebuild with
+# `docker compose up -d --build`). Set BUILDER_IMAGE to run a published image.
+name: goonstation-builder
+
+services:
+  builder:
+    image: ${BUILDER_IMAGE:-goonstation-builder:local}
+    build:
+      context: .
+      args:
+        VERSION: ${BUILDER_VERSION:-dev}
+    restart: unless-stopped
+    # BUILDER_API_TOKEN, BUILDER_GITHUB_TOKEN and any other BUILDER_* settings.
+    env_file:
+      - path: .env
+        required: true
+    ports:
+      # Bind to the private (WireGuard/Tailscale) address goonhub connects
+      # over. The API has no TLS of its own; never publish it publicly.
+      - "${BUILDER_BIND:-127.0.0.1}:${BUILDER_PORT:-8080}:8080"
+    volumes:
+      - builder-data:/data
+    # The image already runs tini as PID 1, so don't add another init.
+    # Don't set security_opt no-new-privileges or drop capabilities: the
+    # builder needs its file capabilities to run builds as a separate user,
+    # and refuses to start without them.
+    # Shutdown cancels running builds and waits up to 30s for them to stop.
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+
+volumes:
+  # Mirrors, per-server checkouts and caches, runtimes and build artifacts.
+  # Keep it: losing it means re-cloning everything on the next build.
+  builder-data:

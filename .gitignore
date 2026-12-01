@@ -1,0 +1,5 @@
+/goonstation-builder
+/data/
+*.test
+*.out
+.env
