@@ -116,6 +116,7 @@ func TestGenerateDefines(t *testing.T) {
 		"#define BUILD_TIME_SECOND 9",
 		"#define BUILD_TIME_UNIX 1796155509",
 		`#define PRELOAD_RSC_URL "http://cdn-main1.goonhub.com/rsc.zip"`,
+		`#define CDN_URL "https://cdn-main1.goonhub.com"`,
 		"#define CDN_VERSION 1",
 		"#define MAP_OVERRIDE_COGMAP2",
 		"#define RP_MODE",

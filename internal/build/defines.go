@@ -56,6 +56,9 @@ func GenerateDefines(s *Spec, in DefinesInput) string {
 		"#define BUILD_TIME_SECOND " + strconv.Itoa(now.Second()),
 		"#define BUILD_TIME_UNIX " + strconv.FormatInt(now.Unix(), 10),
 		"#define PRELOAD_RSC_URL " + dmString(s.CDN.PreloadRscURL),
+		// The game's default for config.cdn, the runtime base of asset URLs.
+		// Same value as the browserassets build's CDN_BASE_URL.
+		"#define CDN_URL " + dmString(strings.TrimRight(s.CDN.BaseURL, "/")),
 		"#define CDN_VERSION " + strconv.Itoa(s.CDN.Version),
 	}
 

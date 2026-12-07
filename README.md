@@ -151,7 +151,7 @@ Errors are JSON: `{"error": "..."}`.
   "cdn": {
     "version": 1,
     "baseUrl": "https://cdn-main1.goonhub.com",
-    "preloadRscUrl": "http://cdn.goonhub.com/rsc/main1/1234.zip",
+    "preloadRscUrl": "https://cdn.goonhub.com/rsc/main1/1234.zip",
     "upload": { "assetsPrefix": "main1/", "rscKey": "rsc/main1/1234.zip" }
   },
   "timezone": "America/Toronto",
@@ -208,7 +208,7 @@ Objects get a `Content-Type` from their extension and `Cache-Control: public, ma
 ## Behaviour changes from the PHP builder
 
 - Map switch builds include the `cdn-manifest.json` from the last full build for that server. The PHP builder shipped map switch builds without one.
-- `PRELOAD_RSC_URL` and the CDN base URL come from the spec instead of being hard-coded.
+- `PRELOAD_RSC_URL` and the CDN base URL come from the spec instead of being hard-coded. The base URL is also compiled in as `CDN_URL`, the game's default for its `CDN` config value.
 - Author names in `VCS_AUTHOR`/`ORIGIN_AUTHOR` are escaped for DM strings.
 - Secrets are appended to `config.txt` on a new line, even if the file lacks a trailing newline.
 - PR fetches force-update `pr-<id>`, so force-pushed PRs no longer fail to fetch.
