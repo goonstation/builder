@@ -48,6 +48,19 @@ type CDN struct {
 	BaseURL string `json:"baseUrl"`
 	// PreloadRscURL is written to the PRELOAD_RSC_URL define.
 	PreloadRscURL string `json:"preloadRscUrl"`
+	// Upload, when set, makes the builder upload the CDN assets and rsc.zip
+	// to object storage itself instead of returning cdn.tar.gz.
+	Upload *CDNUpload `json:"upload,omitempty"`
+}
+
+// CDNUpload names where this build's CDN files go in the bucket. The keys
+// are fixed by the server and build ids; they are spelled out so goonhub
+// and the builder agree on them explicitly.
+type CDNUpload struct {
+	// AssetsPrefix must be "<serverId>/".
+	AssetsPrefix string `json:"assetsPrefix"`
+	// RscKey must be "rsc/<serverId>/<buildId>.zip".
+	RscKey string `json:"rscKey"`
 }
 
 // TestMerge is a pull request to merge into the build.
@@ -122,6 +135,14 @@ func (s *Spec) Validate() error {
 	}
 	if err := checkURL(s.CDN.PreloadRscURL); err != nil {
 		add("cdn.preloadRscUrl: %v", err)
+	}
+	if u := s.CDN.Upload; u != nil {
+		if u.AssetsPrefix != s.ServerID+"/" {
+			add("cdn.upload.assetsPrefix must be %q", s.ServerID+"/")
+		}
+		if want := fmt.Sprintf("rsc/%s/%d.zip", s.ServerID, s.BuildID); u.RscKey != want {
+			add("cdn.upload.rscKey must be %q", want)
+		}
 	}
 	if s.Timezone != "" {
 		if _, err := time.LoadLocation(s.Timezone); err != nil {

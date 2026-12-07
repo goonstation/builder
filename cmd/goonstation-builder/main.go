@@ -23,6 +23,7 @@ import (
 	"goonstation-builder/internal/events"
 	"goonstation-builder/internal/gitrepo"
 	"goonstation-builder/internal/manager"
+	"goonstation-builder/internal/objstore"
 	"goonstation-builder/internal/sandbox"
 )
 
@@ -139,6 +140,21 @@ func run(logger *slog.Logger) error {
 		Client:         httpClient,
 	}
 
+	// cdnStore stays a nil interface when R2 isn't configured.
+	var cdnStore build.CDNStore
+	if cfg.R2.Enabled() {
+		cdnStore = &objstore.Client{
+			Endpoint:  cfg.R2.Endpoint,
+			Bucket:    cfg.R2.Bucket,
+			AccessKey: cfg.R2.AccessKeyID,
+			SecretKey: cfg.R2.SecretAccessKey,
+			Region:    cfg.R2.Region,
+			// Bounds one object upload; rsc.zip is a few hundred MB.
+			HTTP: &http.Client{Timeout: 15 * time.Minute},
+		}
+		logger.Info("CDN uploads enabled", "endpoint", cfg.R2.Endpoint, "bucket", cfg.R2.Bucket)
+	}
+
 	var mgr *manager.Manager
 	// killStrays removes processes test-merged code may have left running,
 	// when no other build could be affected.
@@ -187,6 +203,7 @@ func run(logger *slog.Logger) error {
 			StepTimeout:        cfg.StepTimeout,
 			HTTP:               &http.Client{Timeout: 30 * time.Second},
 			GitHubToken:        cfg.GitHubToken,
+			CDNStore:           cdnStore,
 		}, em)
 		return p.Run(ctx)
 	}
@@ -196,11 +213,12 @@ func run(logger *slog.Logger) error {
 	}
 
 	srv := &api.Server{
-		Token:    cfg.APIToken,
-		Version:  version,
-		Manager:  mgr,
-		Runtimes: runtimes,
-		Logger:   logger,
+		Token:     cfg.APIToken,
+		Version:   version,
+		Manager:   mgr,
+		Runtimes:  runtimes,
+		Logger:    logger,
+		CDNUpload: cfg.R2.Enabled(),
 	}
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,

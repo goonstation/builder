@@ -76,7 +76,10 @@ type Deps struct {
 	HTTP               *http.Client
 	GitHubToken        string
 	GitHubAPIURL       string
-	Now                func() time.Time
+	// CDNStore receives CDN uploads for specs with cdn.upload set. Nil when
+	// object storage isn't configured.
+	CDNStore CDNStore
+	Now      func() time.Time
 }
 
 // Pipeline runs one build.
@@ -187,7 +190,10 @@ func (p *Pipeline) run(ctx context.Context) error {
 	if err := steps(ctx); err != nil {
 		return err
 	}
-	return p.createGameArtifacts(ctx)
+	if err := p.createGameArtifacts(ctx); err != nil {
+		return err
+	}
+	return p.uploadCdn(ctx)
 }
 
 func (p *Pipeline) fullBuild(ctx context.Context) error {
@@ -801,7 +807,9 @@ func (p *Pipeline) createGameArtifacts(ctx context.Context) error {
 		return fmt.Errorf("create %s: %w", ArtifactGame, err)
 	}
 
-	if p.spec.MapSwitch {
+	if p.spec.MapSwitch || p.spec.CDN.Upload != nil {
+		// Map switches have no CDN build; uploads go straight to object
+		// storage (uploadCdn) instead of through cdn.tar.gz.
 		return nil
 	}
 	cdnRoot, err := os.OpenRoot(p.paths.CdnDir)

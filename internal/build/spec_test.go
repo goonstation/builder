@@ -32,6 +32,14 @@ func TestSpecValidateAcceptsValidSpec(t *testing.T) {
 	}
 }
 
+func TestSpecValidateAcceptsUpload(t *testing.T) {
+	s := validSpec()
+	s.CDN.Upload = &CDNUpload{AssetsPrefix: "main1/", RscKey: "rsc/main1/1234.zip"}
+	if err := s.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+}
+
 func TestSpecValidateRejectsUnsafeValues(t *testing.T) {
 	cases := map[string]func(*Spec){
 		"buildId":          func(s *Spec) { s.BuildID = 0 },
@@ -53,6 +61,15 @@ func TestSpecValidateRejectsUnsafeValues(t *testing.T) {
 		"env key":          func(s *Spec) { s.BuildEnv["bad key"] = "x" },
 		"env reserved":     func(s *Spec) { s.BuildEnv["BUILDSTAMP"] = "1" },
 		"env newline":      func(s *Spec) { s.BuildEnv["X"] = "a\nB=c" },
+		"upload prefix": func(s *Spec) {
+			s.CDN.Upload = &CDNUpload{AssetsPrefix: "main2/", RscKey: "rsc/main1/1234.zip"}
+		},
+		"upload rsc key": func(s *Spec) {
+			s.CDN.Upload = &CDNUpload{AssetsPrefix: "main1/", RscKey: "rsc/main1/1.zip"}
+		},
+		"upload rsc key traversal": func(s *Spec) {
+			s.CDN.Upload = &CDNUpload{AssetsPrefix: "main1/", RscKey: "../rsc/main1/1234.zip"}
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -34,6 +34,9 @@ type Server struct {
 	Runtimes  *build.Runtimes
 	Logger    *slog.Logger
 	Heartbeat time.Duration
+	// CDNUpload reports whether object storage is configured, so specs with
+	// cdn.upload can be built.
+	CDNUpload bool
 }
 
 // Handler returns the API's routes.
@@ -110,6 +113,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 		"status":     "ok",
 		"version":    s.Version,
 		"apiVersion": APIVersion,
+		"cdnUpload":  s.CDNUpload,
 		"running":    running,
 	})
 }
@@ -124,6 +128,10 @@ func (s *Server) startBuild(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := spec.Validate(); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if spec.CDN.Upload != nil && !s.CDNUpload {
+		writeError(w, http.StatusUnprocessableEntity, "cdn.upload: object storage is not configured on this builder")
 		return
 	}
 

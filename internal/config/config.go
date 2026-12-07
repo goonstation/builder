@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,7 +47,23 @@ type Config struct {
 	Isolate  bool
 	BuildUID int
 	BuildGID int
+	// R2 is the S3-compatible bucket CDN files are uploaded to. Optional:
+	// without it, builds that ask for an upload are rejected.
+	R2 R2Config
 }
+
+// R2Config is an S3-compatible bucket (Cloudflare R2, or MinIO in development).
+type R2Config struct {
+	Endpoint        string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	// Region is "auto" for R2.
+	Region string
+}
+
+// Enabled reports whether a bucket is configured.
+func (r R2Config) Enabled() bool { return r.Endpoint != "" }
 
 // Load reads configuration from the environment.
 func Load() (*Config, error) {
@@ -60,6 +77,13 @@ func Load() (*Config, error) {
 		TracyWriterURL: env("BUILDER_TRACY_WRITER_URL", "https://byond-tracy-writer.goonhub.com/latest.zip"),
 		GitUserName:    env("BUILDER_GIT_USER_NAME", "robuddybot"),
 		GitUserEmail:   env("BUILDER_GIT_USER_EMAIL", "robuddybot@goonhub.com"),
+		R2: R2Config{
+			Endpoint:        os.Getenv("BUILDER_R2_ENDPOINT"),
+			Bucket:          os.Getenv("BUILDER_R2_BUCKET"),
+			AccessKeyID:     os.Getenv("BUILDER_R2_ACCESS_KEY_ID"),
+			SecretAccessKey: os.Getenv("BUILDER_R2_SECRET_ACCESS_KEY"),
+			Region:          env("BUILDER_R2_REGION", "auto"),
+		},
 	}
 
 	var err error
@@ -121,6 +145,16 @@ func (c *Config) Validate() error {
 	}
 	if c.Isolate && (c.BuildUID <= 0 || c.BuildGID <= 0) {
 		return errors.New("BUILDER_BUILD_UID and BUILDER_BUILD_GID must be positive")
+	}
+	r := c.R2
+	if r.Endpoint != "" || r.Bucket != "" || r.AccessKeyID != "" || r.SecretAccessKey != "" {
+		if r.Endpoint == "" || r.Bucket == "" || r.AccessKeyID == "" || r.SecretAccessKey == "" {
+			return errors.New("BUILDER_R2_ENDPOINT, BUILDER_R2_BUCKET, BUILDER_R2_ACCESS_KEY_ID and BUILDER_R2_SECRET_ACCESS_KEY must be set together")
+		}
+		u, err := url.Parse(r.Endpoint)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+			return errors.New("BUILDER_R2_ENDPOINT must be an http(s) URL with no path, e.g. https://<account>.r2.cloudflarestorage.com")
+		}
 	}
 	return nil
 }

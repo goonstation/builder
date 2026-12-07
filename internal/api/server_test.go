@@ -251,3 +251,26 @@ func TestRuntimeDownloads(t *testing.T) {
 		}
 	}
 }
+
+func TestCDNUploadNeedsObjectStorage(t *testing.T) {
+	h := newHarness(t)
+	resp := h.do(t, "GET", "/v1/health", "", true)
+	var body map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if body["cdnUpload"] != false {
+		t.Fatalf("health cdnUpload = %v", body["cdnUpload"])
+	}
+
+	spec := strings.Replace(specJSON(9, "main1"),
+		`"preloadRscUrl": "http://cdn.example/rsc.zip"}`,
+		`"preloadRscUrl": "http://cdn.example/rsc/main1/9.zip", "upload": {"assetsPrefix": "main1/", "rscKey": "rsc/main1/9.zip"}}`, 1)
+	resp = h.do(t, "POST", "/v1/builds", spec, true)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("upload without storage status = %d, want 422", resp.StatusCode)
+	}
+	var errBody map[string]string
+	_ = json.NewDecoder(resp.Body).Decode(&errBody)
+	if !strings.Contains(errBody["error"], "object storage is not configured") {
+		t.Fatalf("error = %q", errBody["error"])
+	}
+}

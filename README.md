@@ -55,6 +55,10 @@ Don't run the container with `--security-opt no-new-privileges` or with Docker's
 | `BUILDER_GIT_USER_NAME` / `BUILDER_GIT_USER_EMAIL` | `robuddybot` / `robuddybot@goonhub.com` | Author of test merge commits. |
 | `BUILDER_ISOLATE` | `true` | Run build commands as a separate user. Set `false` only for local development. |
 | `BUILDER_BUILD_UID` / `BUILDER_BUILD_GID` | `1000` / `1000` | The build user (`node` in the image). Must differ from the builder's user and group. |
+| `BUILDER_R2_ENDPOINT` | empty | S3 endpoint for CDN uploads, e.g. `https://<account>.r2.cloudflarestorage.com`. Unset disables uploads (specs with `cdn.upload` are rejected). |
+| `BUILDER_R2_BUCKET` | empty | Bucket for CDN uploads. |
+| `BUILDER_R2_ACCESS_KEY_ID` / `BUILDER_R2_SECRET_ACCESS_KEY` | empty | S3 credentials: an R2 API token with Object Read & Write on that bucket only. |
+| `BUILDER_R2_REGION` | `auto` | Signing region (`auto` for R2; `us-east-1` for most self-hosted S3 servers). |
 
 ### Data layout
 
@@ -99,6 +103,8 @@ Test merges put unreviewed code into builds, and it runs during the build (git h
 
 **Secrets and artifacts are private to the builder.** `config.txt` (with `config.secrets` appended) and `.env.build` are replaced by builder-owned 0600 files only while the game archive is packaged, after all repo-controlled code has run, and are deleted afterwards. The builder writes the archives itself, into `builds/`, which the build user can't enter. Secrets stay inside `game.tar.gz` until that build is pruned.
 
+**CDN uploads use the builder's credentials.** The R2 keys live only in the builder's environment, like the GitHub token. Uploads read the build user's `browserassets/build` through an `os.Root`, skip symlinks and special files, and check each file is the one that was listed before sending it. Object keys are fixed by the spec (`<serverId>/…`, `rsc/<serverId>/<buildId>.zip`), so one server's build can't write another server's keys. Test-merged code still decides the *content* of that server's assets, as it always has.
+
 **Leftover processes are stopped.** Every command runs in its own process group, killed when it finishes, is cancelled or times out. Code that escapes its group (setsid, daemons) is killed before and after each build, whenever no other build is running.
 
 **Limits.**
@@ -117,7 +123,7 @@ The API is versioned: `GET /v1/health` reports `apiVersion`, and breaking change
 
 | Method & path | Response |
 | --- | --- |
-| `GET /v1/health` | `200 {status, version, apiVersion, running: [build]}` |
+| `GET /v1/health` | `200 {status, version, apiVersion, cdnUpload, running: [build]}`. `cdnUpload` is true when object storage is configured. |
 | `POST /v1/builds` | `202 {id}` with `Location`. `409` if the server is already building or the id exists, `422` for an invalid spec, `503` while shutting down. |
 | `GET /v1/builds/{id}` | `200 {id, serverId, running, startedAt, result?}` |
 | `GET /v1/builds/{id}/events?after=<seq>` | NDJSON stream (see below). |
@@ -145,7 +151,8 @@ Errors are JSON: `{"error": "..."}`.
   "cdn": {
     "version": 1,
     "baseUrl": "https://cdn-main1.goonhub.com",
-    "preloadRscUrl": "http://cdn-main1.goonhub.com/rsc.zip"
+    "preloadRscUrl": "http://cdn.goonhub.com/rsc/main1/1234.zip",
+    "upload": { "assetsPrefix": "main1/", "rscKey": "rsc/main1/1234.zip" }
   },
   "timezone": "America/Toronto",
   "testMerges": [
@@ -159,6 +166,7 @@ Errors are JSON: `{"error": "..."}`.
 
 - `buildId` is goonhub's `GameBuild` id. It is also the build id in URLs and the `BUILDSTAMP`.
 - `mapId` is required when `mapSwitch` is true. Map switches skip fetching and the CDN build, like the PHP builder.
+- `cdn.upload` (optional) makes the builder upload the CDN files itself (see CDN uploads). `assetsPrefix` must be `<serverId>/` and `rscKey` `rsc/<serverId>/<buildId>.zip`. Rejected with `422` when the builder has no object storage configured. Without it, the CDN assets are returned as `cdn.tar.gz`.
 - `timezone` (IANA name, default `UTC`) controls the `BUILD_TIME_*` defines.
 - `testMerges[].commit` pins a PR. Without it the PR head is used and reported back in a `testmerge` event, so goonhub can pin it.
 - `config.secrets` is appended to `config/config.txt`. `buildEnv` adds lines to `.env.build`; `BUILDSTAMP`, `BYOND_*_VERSION` and `RUSTG_VERSION` are reserved.
@@ -172,21 +180,30 @@ Each line is one JSON object:
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `log` | `seq, ts, stream ("out"/"err"), group?, line` | A log line. `group` marks the start of a UI log group (`Repo`, `Test Merges`, `Byond`, `Build Preparation`, `Compilation`, `Rust-G`, `BYOND Tracy Writer`, `CDN`, `Game Artifact`). |
+| `log` | `seq, ts, stream ("out"/"err"), group?, line` | A log line. `group` marks the start of a UI log group (`Repo`, `Test Merges`, `Byond`, `Build Preparation`, `Compilation`, `Rust-G`, `BYOND Tracy Writer`, `CDN`, `Game Artifact`, `CDN Upload`). |
 | `commit` | `seq, ts, commit` | The commit being built (before test merges). |
 | `testmerge` | `seq, ts, prId, commit, merged, conflicts?` | A test merge was processed. `commit` is the PR commit used; `conflicts` lists conflicting files, one per line. |
 | `heartbeat` | `ts` | Sent every ~2s while idle; has no `seq`. |
 | `result` | `seq, ts, status, error?, branchCommit?, author?, message?, artifacts?` | Final event. `status` is `succeeded`, `failed` or `cancelled`. `error` is the failing command's stderr (or stdout), as the PHP builder reported it. `branchCommit`/`author`/`message` describe the branch head, for notifications. |
 
-`artifacts` lists `{name, size, sha256}` for `game.tar.gz`, `rsc.zip`, and `cdn.tar.gz` (full builds with CDN output only).
+`artifacts` lists `{name, size, sha256}` for `game.tar.gz`, `rsc.zip`, and `cdn.tar.gz` (full builds with CDN output and no `cdn.upload` only).
 
 ### Artifacts
 
 | Name | Contents | goonhub use |
 | --- | --- | --- |
 | `game.tar.gz` | The deployed game (same include list as the PHP builder) | Saved as `artifacts/game-<buildId>.tar.gz`, uploaded to Overseer |
-| `rsc.zip` | `goonstation.rsc` | Moved to the CDN root |
-| `cdn.tar.gz` | Contents of `browserassets/build` | Extracted into the CDN root with `--ignore-existing` semantics |
+| `rsc.zip` | `goonstation.rsc` | Moved to the CDN root (without `cdn.upload`; with it, the builder has already uploaded it) |
+| `cdn.tar.gz` | Contents of `browserassets/build` | Extracted into the CDN root with `--ignore-existing` semantics (not produced with `cdn.upload`) |
+
+### CDN uploads
+
+With `cdn.upload` set, the last step of the build (log group `CDN Upload`) uploads to the configured bucket:
+
+1. Full builds: lists the keys under `assetsPrefix` once, then uploads every file in `browserassets/build` that isn't there yet, as `<assetsPrefix><path>`. Asset names carry a content hash, so existing keys are never overwritten (the old `rsync --ignore-existing` deploy). The top-level `manifest.json` is skipped; the game ships its own `cdn-manifest.json`.
+2. Every build: uploads `rsc.zip` to `rscKey`.
+
+Objects get a `Content-Type` from their extension and `Cache-Control: public, max-age=31536000, immutable`. Uploads run eight at a time; each object is retried up to three times on network and 5xx/429 errors. A failed upload fails the build. Nothing is deleted: old `rsc/` objects are expected to expire through a bucket lifecycle rule.
 
 ## Behaviour changes from the PHP builder
 
@@ -208,4 +225,11 @@ Outside the image the builder can't switch users, so local runs need `BUILDER_IS
 
 ```sh
 docker build -t goonstation-builder .
+```
+
+The object storage client's signing is tested against the AWS Signature V4 examples. To also run it against a real S3-compatible server (RustFS here; MinIO no longer publishes images):
+
+```sh
+docker run --rm -d --name objstore-test -p 19000:9000 -e RUSTFS_ACCESS_KEY=testkey -e RUSTFS_SECRET_KEY=testsecret0123 rustfs/rustfs
+OBJSTORE_TEST_ENDPOINT=http://localhost:19000 OBJSTORE_TEST_ACCESS_KEY=testkey OBJSTORE_TEST_SECRET_KEY=testsecret0123 go test ./internal/objstore -run Real
 ```
