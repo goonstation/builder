@@ -140,3 +140,31 @@ func TestErrorsIncludeS3Code(t *testing.T) {
 		t.Fatalf("err: %v", err)
 	}
 }
+
+func TestDeleteObject(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete || r.Header.Get("X-Amz-Content-Sha256") != emptySHA256 || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=key/") {
+			t.Errorf("unexpected DELETE request: %s %v", r.Method, r.Header)
+		}
+		switch r.URL.EscapedPath() {
+		case "/cdn/rsc-shared/main1/v1/rsc.zip":
+			w.WriteHeader(http.StatusNoContent)
+		case "/cdn/denied":
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, "<Error><Code>AccessDenied</Code></Error>")
+		default:
+			t.Errorf("unexpected path %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{Endpoint: srv.URL, Bucket: "cdn", AccessKey: "key", SecretKey: "secret"}
+	if err := c.Delete(t.Context(), ""); err == nil {
+		t.Fatal("accepted empty key")
+	}
+	if err := c.Delete(t.Context(), "rsc-shared/main1/v1/rsc.zip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), "denied"); err == nil || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Fatalf("unexpected error %v", err)
+	}
+}

@@ -109,7 +109,7 @@ func TestZipSingleRefusesSymlinkOut(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "goonstation.rsc")); err != nil {
 		t.Fatal(err)
 	}
-	if err := zipSingle(root, "goonstation.rsc", "goonstation.rsc", filepath.Join(t.TempDir(), "rsc.zip")); err == nil {
+	if err := new(Pipeline).zipRsc(root, "goonstation.rsc", "goonstation.rsc", filepath.Join(t.TempDir(), "rsc.zip")); err == nil {
 		t.Fatal("zipped a file from outside the workspace")
 	}
 }

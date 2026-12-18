@@ -49,7 +49,12 @@ type Config struct {
 	BuildGID int
 	// R2 is the S3-compatible bucket CDN files are uploaded to. Optional:
 	// without it, builds that ask for an upload are rejected.
-	R2 R2Config
+	R2               R2Config
+	PerServerRsc     bool
+	RscAutoRotate    bool
+	RscRotateBytes   int
+	RscRotatePercent int
+	RscMinVersion    int
 }
 
 // R2Config is an S3-compatible bucket (Cloudflare R2, or MinIO in development).
@@ -108,15 +113,25 @@ func Load() (*Config, error) {
 	if c.BuildGID, err = envInt("BUILDER_BUILD_GID", 1000); err != nil {
 		return nil, err
 	}
-	switch v := env("BUILDER_ISOLATE", "true"); v {
-	case "true", "1":
-		c.Isolate = true
-	case "false", "0":
-		c.Isolate = false
-	default:
-		return nil, fmt.Errorf("BUILDER_ISOLATE must be true or false, got %q", v)
+	if c.Isolate, err = envBool("BUILDER_ISOLATE", true); err != nil {
+		return nil, err
+	}
+	if c.PerServerRsc, err = envBool("BUILDER_PER_SERVER_RSC", true); err != nil {
+		return nil, err
 	}
 
+	if c.RscAutoRotate, err = envBool("BUILDER_RSC_AUTO_ROTATE", c.PerServerRsc); err != nil {
+		return nil, err
+	}
+	if c.RscRotateBytes, err = envInt("BUILDER_RSC_ROTATE_BYTES", 20<<20); err != nil {
+		return nil, err
+	}
+	if c.RscRotatePercent, err = envInt("BUILDER_RSC_ROTATE_PERCENT", 10); err != nil {
+		return nil, err
+	}
+	if c.RscMinVersion, err = envInt("BUILDER_RSC_MIN_VERSION", 1); err != nil {
+		return nil, err
+	}
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
@@ -145,6 +160,18 @@ func (c *Config) Validate() error {
 	}
 	if c.Isolate && (c.BuildUID <= 0 || c.BuildGID <= 0) {
 		return errors.New("BUILDER_BUILD_UID and BUILDER_BUILD_GID must be positive")
+	}
+	if c.RscAutoRotate && !c.PerServerRsc {
+		return errors.New("BUILDER_RSC_AUTO_ROTATE requires BUILDER_PER_SERVER_RSC")
+	}
+	if c.RscRotateBytes < 1 {
+		return errors.New("BUILDER_RSC_ROTATE_BYTES must be positive")
+	}
+	if c.RscRotatePercent < 1 || c.RscRotatePercent > 100 {
+		return errors.New("BUILDER_RSC_ROTATE_PERCENT must be between 1 and 100")
+	}
+	if c.RscMinVersion < 1 {
+		return errors.New("BUILDER_RSC_MIN_VERSION must be positive")
 	}
 	r := c.R2
 	if r.Endpoint != "" || r.Bucket != "" || r.AccessKeyID != "" || r.SecretAccessKey != "" {
@@ -191,4 +218,15 @@ func envDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be positive", key)
 	}
 	return d, nil
+}
+
+func envBool(key string, def bool) (bool, error) {
+	switch v := env(key, strconv.FormatBool(def)); v {
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false, got %q", key, v)
+	}
 }

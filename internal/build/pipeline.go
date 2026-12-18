@@ -54,6 +54,7 @@ type Paths struct {
 	BuildDir  string // scratch copy that gets compiled
 	CdnDir    string // persistent tgui/browserassets workspace (keeps node_modules)
 	SharedGit string // shared bare references
+	RscDir    string // persistent builder-owned state for this server
 	OutDir    string // this build's artifacts
 }
 
@@ -78,17 +79,22 @@ type Deps struct {
 	GitHubAPIURL       string
 	// CDNStore receives CDN uploads for specs with cdn.upload set. Nil when
 	// object storage isn't configured.
-	CDNStore CDNStore
-	Now      func() time.Time
+	CDNStore     CDNStore
+	PerServerRsc bool
+	RscPolicy    RscPolicy
+	Now          func() time.Time
 }
 
 // Pipeline runs one build.
 type Pipeline struct {
-	spec  *Spec
-	paths Paths
-	deps  Deps
-	em    Emitter
-	repo  *gitrepo.Repo
+	spec      *Spec
+	paths     Paths
+	deps      Deps
+	em        Emitter
+	repo      *gitrepo.Repo
+	statePath string
+	state     rscState
+	resources manifest
 
 	// cdnBuild is buildCdn; tests replace it.
 	cdnBuild func(context.Context, Emitter) error
@@ -167,6 +173,9 @@ func errorMessage(err error) string {
 
 func (p *Pipeline) run(ctx context.Context) error {
 	p.em.Log("Starting build", "")
+	if err := p.prepareRsc(ctx); err != nil {
+		return fmt.Errorf("prepare RSC: %w", err)
+	}
 	if p.spec.MapSwitch {
 		p.em.Log("Detected map switch", "")
 	}
@@ -796,7 +805,7 @@ func (p *Pipeline) createGameArtifacts(ctx context.Context) error {
 	}
 
 	p.em.Log("Creating rsc.zip", "")
-	if err := zipSingle(root, "goonstation.rsc", "goonstation.rsc", filepath.Join(out, ArtifactRsc)); err != nil {
+	if err := p.zipRsc(root, "goonstation.rsc", "goonstation.rsc", filepath.Join(out, ArtifactRsc)); err != nil {
 		return fmt.Errorf("create rsc.zip: %w", err)
 	}
 

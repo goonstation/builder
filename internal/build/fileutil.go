@@ -167,8 +167,8 @@ func withSecrets(root *os.Root, name, secrets string) error {
 	return writePrivate(root, name, buf.Bytes())
 }
 
-// zipSingle writes a zip archive at dst containing src (inside root) stored as name.
-func zipSingle(root *os.Root, src, name, dst string) error {
+// zipRsc hashes the same bytes it archives when manifest tracking is enabled.
+func (p *Pipeline) zipRsc(root *os.Root, src, name, dst string) error {
 	in, err := root.Open(src)
 	if err != nil {
 		return err
@@ -196,7 +196,9 @@ func zipSingle(root *os.Root, src, name, dst string) error {
 	hdr.Name = name
 	hdr.Method = zip.Deflate
 	w, err := zw.CreateHeader(hdr)
-	if err == nil {
+	if err == nil && p.statePath != "" {
+		p.resources, err = readManifest(io.TeeReader(in, w))
+	} else if err == nil {
 		_, err = io.Copy(w, in)
 	}
 	if err == nil {

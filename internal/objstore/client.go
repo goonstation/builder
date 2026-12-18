@@ -1,6 +1,6 @@
 // Package objstore is a minimal S3-compatible client (Cloudflare R2, MinIO)
-// covering what the CDN upload needs: listing keys under a prefix and
-// uploading objects. Requests are signed with AWS Signature Version 4.
+// covering what the CDN upload needs: listing, uploading and deleting objects.
+// Requests are signed with AWS Signature Version 4.
 package objstore
 
 import (
@@ -158,6 +158,30 @@ func (c *Client) Put(ctx context.Context, key string, body io.ReadSeeker, size i
 	}
 	if err := decodeResponse(resp, nil); err != nil {
 		return fmt.Errorf("put %q: %w", key, err)
+	}
+	return nil
+}
+
+// Delete removes a single object. An empty key would address the bucket.
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if key == "" {
+		return fmt.Errorf("delete: empty object key")
+	}
+	u, err := c.objectURL(key)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	c.sign(req, emptySHA256)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	if err := decodeResponse(resp, nil); err != nil {
+		return fmt.Errorf("delete %q: %w", key, err)
 	}
 	return nil
 }

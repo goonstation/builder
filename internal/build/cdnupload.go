@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"mime"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -22,12 +23,12 @@ import (
 // CDNStore is the object storage the CDN files are uploaded to
 // (*objstore.Client in production).
 type CDNStore interface {
+	Delete(ctx context.Context, key string) error
 	List(ctx context.Context, prefix string) (map[string]struct{}, error)
 	Put(ctx context.Context, key string, body io.ReadSeeker, size int64, opts objstore.PutOptions) error
 }
 
-// immutableCache is sent for every uploaded object: asset names carry a
-// content hash and rsc keys a build id, so an object never changes.
+// immutableCache applies to hashed assets and build-specific archives.
 const immutableCache = "public, max-age=31536000, immutable"
 
 const (
@@ -84,6 +85,22 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
+// withServerRsc adjusts a validated request for this pipeline only.
+func (s Spec) withServerRsc(version int) *Spec {
+	up := *s.CDN.Upload
+	key := s.sharedRscKey(version)
+	u, _ := url.Parse(s.CDN.PreloadRscURL) // checked by Spec.Validate
+	prefix, ok := strings.CutSuffix(u.Path, "/"+up.RscKey)
+	if !ok {
+		prefix = ""
+	}
+	u.Path = prefix + "/" + key
+	s.CDN.PreloadRscURL = u.String()
+	up.RscKey = key
+	s.CDN.Upload = &up
+	return &s
+}
+
 // uploadCdn uploads this build's CDN assets (full builds) and rsc.zip to
 // object storage. Assets already in the bucket are skipped, like the old
 // `rsync --ignore-existing` deploy.
@@ -103,6 +120,10 @@ func (p *Pipeline) uploadCdn(ctx context.Context) error {
 		}
 	}
 
+	return p.publishRsc(ctx)
+}
+func (p *Pipeline) uploadRsc(ctx context.Context) error {
+	up := p.spec.CDN.Upload
 	p.em.Log("Uploading rsc.zip", "")
 	rsc, err := os.Open(filepath.Join(p.paths.OutDir, ArtifactRsc))
 	if err != nil {
@@ -114,7 +135,13 @@ func (p *Pipeline) uploadCdn(ctx context.Context) error {
 		return err
 	}
 	start := time.Now()
-	if err := p.putWithRetry(ctx, up.RscKey, rsc, fi.Size(), "application/zip"); err != nil {
+	cache := immutableCache
+	if p.deps.PerServerRsc {
+		cache = "public, no-cache"
+	}
+	if err := p.putWithRetry(ctx, up.RscKey, rsc, fi.Size(), objstore.PutOptions{
+		ContentType: "application/zip", CacheControl: cache,
+	}); err != nil {
 		return err
 	}
 	p.em.Log(fmt.Sprintf("Uploaded rsc.zip (%s) in %s", formatBytes(fi.Size()), time.Since(start).Round(100*time.Millisecond)), "")
@@ -288,19 +315,18 @@ func (p *Pipeline) uploadAsset(ctx context.Context, root *os.Root, base, prefix 
 	} else if !os.SameFile(f.info, fi) || !fi.Mode().IsRegular() {
 		return fmt.Errorf("CDN asset changed while uploading: %s", f.rel)
 	}
-	return p.putWithRetry(ctx, prefix+f.rel, file, f.info.Size(), contentType(f.rel))
+	return p.putWithRetry(ctx, prefix+f.rel, file, f.info.Size(), objstore.PutOptions{
+		ContentType: contentType(f.rel), CacheControl: immutableCache,
+	})
 }
 
-func (p *Pipeline) putWithRetry(ctx context.Context, key string, body io.ReadSeeker, size int64, ctype string) error {
+func (p *Pipeline) putWithRetry(ctx context.Context, key string, body io.ReadSeeker, size int64, opts objstore.PutOptions) error {
 	var err error
 	for attempt := 1; attempt <= uploadAttempts; attempt++ {
 		if _, serr := body.Seek(0, io.SeekStart); serr != nil {
 			return serr
 		}
-		err = p.deps.CDNStore.Put(ctx, key, body, size, objstore.PutOptions{
-			ContentType:  ctype,
-			CacheControl: immutableCache,
-		})
+		err = p.deps.CDNStore.Put(ctx, key, body, size, opts)
 		if err == nil || ctx.Err() != nil {
 			break
 		}

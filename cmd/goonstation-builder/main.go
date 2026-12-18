@@ -184,6 +184,7 @@ func run(logger *slog.Logger) error {
 			CdnDir:    filepath.Join(serverDir, "buildcdn"),
 			SharedGit: dir("shared-git"),
 			OutDir:    b.Dir,
+			RscDir:    filepath.Join(serverDir, "rsc"),
 		}, build.Deps{
 			Runtimes: runtimes,
 			GitEnv: gitrepo.Env{
@@ -204,6 +205,13 @@ func run(logger *slog.Logger) error {
 			HTTP:               &http.Client{Timeout: 30 * time.Second},
 			GitHubToken:        cfg.GitHubToken,
 			CDNStore:           cdnStore,
+			PerServerRsc:       cfg.PerServerRsc,
+			RscPolicy: build.RscPolicy{
+				AutoRotate:    cfg.RscAutoRotate,
+				RotateBytes:   cfg.RscRotateBytes,
+				RotatePercent: cfg.RscRotatePercent,
+				MinVersion:    cfg.RscMinVersion,
+			},
 		}, em)
 		return p.Run(ctx)
 	}

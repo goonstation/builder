@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,10 +19,12 @@ type storedObject struct {
 }
 
 type fakeStore struct {
-	mu       sync.Mutex
-	existing map[string]struct{}
-	puts     map[string]storedObject
-	listed   []string
+	mu        sync.Mutex
+	existing  map[string]struct{}
+	puts      map[string]storedObject
+	listed    []string
+	deleted   []string
+	deleteErr error
 	// failures makes the next n puts of a key fail with err.
 	failures map[string]int
 	err      error
@@ -62,7 +65,19 @@ func (s *fakeStore) Put(_ context.Context, key string, body io.ReadSeeker, size 
 	if int64(len(b)) != size {
 		return io.ErrUnexpectedEOF
 	}
+	s.existing[key] = struct{}{}
 	s.puts[key] = storedObject{string(b), opts}
+	return nil
+}
+
+func (s *fakeStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleteErr != nil {
+		return s.deleteErr
+	}
+	s.deleted = append(s.deleted, key)
+	delete(s.existing, key)
 	return nil
 }
 
@@ -204,5 +219,43 @@ func TestContentTypeFallsBack(t *testing.T) {
 	}
 	if got := contentType("FONT.WOFF2"); got != "font/woff2" {
 		t.Errorf("got %s", got)
+	}
+}
+
+func TestUploadCdnPerServerRsc(t *testing.T) {
+	store := newFakeStore()
+	const key = "rsc-shared/main1/rsc.zip"
+	for i, body := range []string{"full", "map switch"} {
+		spec := validSpec()
+		spec.MapSwitch = i == 1
+		spec.BuildID += int64(i)
+		oldKey := fmt.Sprintf("rsc/main1/%d.zip", spec.BuildID)
+		spec.CDN.Upload = &CDNUpload{AssetsPrefix: "main1/", RscKey: oldKey}
+		spec.CDN.PreloadRscURL = "https://cdn.example/files/" + oldKey + "?v=1"
+		if err := spec.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		p := NewPipeline(spec, Paths{OutDir: t.TempDir(), CdnDir: t.TempDir(), RscDir: t.TempDir()}, Deps{CDNStore: store, PerServerRsc: true}, &fakeEmitter{})
+		if err := p.prepareRsc(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		p.resources = manifest{"test": {SHA256: body}}
+		if got := p.spec.CDN.PreloadRscURL; got != "https://cdn.example/files/rsc-shared/main1/rsc.zip?v=1" {
+			t.Fatalf("preload URL = %q", got)
+		}
+		if spec.CDN.Upload.RscKey != oldKey {
+			t.Fatal("changed original request")
+		}
+		writeFile(t, filepath.Join(p.paths.OutDir, ArtifactRsc), body, 0o640)
+		if err := p.uploadCdn(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		obj := store.puts[key]
+		if obj.body != body || obj.opts.CacheControl != "public, no-cache" || obj.opts.ContentType != "application/zip" {
+			t.Fatalf("unexpected archive: %+v", obj)
+		}
+	}
+	if len(store.puts) != 1 {
+		t.Fatalf("unexpected uploads: %v", store.puts)
 	}
 }
