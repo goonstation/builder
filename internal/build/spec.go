@@ -48,6 +48,8 @@ type CDN struct {
 	BaseURL string `json:"baseUrl"`
 	// PreloadRscURL is written to the PRELOAD_RSC_URL define.
 	PreloadRscURL string `json:"preloadRscUrl"`
+	// BackgroundRscURLs are written to the BACKGROUND_RSC_URLS define.
+	BackgroundRscURLs []string `json:"-"`
 	// Upload, when set, makes the builder upload the CDN assets and rsc.zip
 	// to object storage itself instead of returning cdn.tar.gz.
 	Upload *CDNUpload `json:"upload,omitempty"`

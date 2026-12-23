@@ -682,8 +682,10 @@ func (r *Repo) AbortMerge(ctx context.Context) error {
 	return err
 }
 
-// Commit commits the staged changes.
+// Commit commits the staged changes. It skips the pre-commit hook, whose tgui
+// rebuild leaves +secret dirty and blocks checking out the next PR; the CDN
+// step rebuilds tgui from source anyway.
 func (r *Repo) Commit(ctx context.Context, message string) error {
-	_, err := r.git(ctx, opt{}, "commit", "--no-gpg-sign", "-m", message)
+	_, err := r.git(ctx, opt{}, "commit", "--no-verify", "--no-gpg-sign", "-m", message)
 	return err
 }

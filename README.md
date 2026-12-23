@@ -79,6 +79,14 @@ Keep bucket expiration scoped to `rsc/`. After a successful rotation, the builde
 
 Manifests live in `/data/servers/<serverId>/rsc/`. If local state is lost, rotation resumes above the highest version in the bucket. If both are lost, raise the minimum above all previously used versions.
 
+#### Background RSCs
+
+To keep the preload RSC small, we have a list of large resources in the game repo's `tools/rsc_packs.txt`. Players download those in the background after connecting.
+
+Each line is an RSC name and a path, such as `instruments sound/musical_instruments/`. A path ending in `/` includes the whole folder.
+
+Background RSCs are stored under `rsc-shared/<serverId>/background/` and rotate independently. One that matches no files fails the build.
+
 ## API (v1)
 
 Send `Authorization: Bearer <BUILDER_API_TOKEN>` with every `/v1` request. Only `GET /livez` is public. It returns `ok`.

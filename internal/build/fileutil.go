@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -167,8 +168,22 @@ func withSecrets(root *os.Root, name, secrets string) error {
 	return writePrivate(root, name, buf.Bytes())
 }
 
-// zipRsc hashes the same bytes it archives when manifest tracking is enabled.
+// zipRsc archives src as name in dst.
+// When RSCs are tracked, dst holds the core RSC and the others go next to it.
 func (p *Pipeline) zipRsc(root *os.Root, src, name, dst string) error {
+	if len(p.rsc) == 0 {
+		return p.zipPack(root, src, name, dst, nil)
+	}
+	for _, k := range p.rsc {
+		if err := p.zipPack(root, src, name, filepath.Join(filepath.Dir(dst), k.file), k); err != nil {
+			return fmt.Errorf("%s: %w", k.file, err)
+		}
+	}
+	return nil
+}
+
+// zipPack hashes the same bytes it archives. A nil pack archives all of src.
+func (p *Pipeline) zipPack(root *os.Root, src, name, dst string, k *rscPack) error {
 	in, err := root.Open(src)
 	if err != nil {
 		return err
@@ -196,8 +211,8 @@ func (p *Pipeline) zipRsc(root *os.Root, src, name, dst string) error {
 	hdr.Name = name
 	hdr.Method = zip.Deflate
 	w, err := zw.CreateHeader(hdr)
-	if err == nil && p.statePath != "" {
-		p.resources, err = readManifest(io.TeeReader(in, w))
+	if err == nil && k != nil {
+		k.resources, err = readManifest(in, w, func(name string) bool { return p.packFor(name) == k })
 	} else if err == nil {
 		_, err = io.Copy(w, in)
 	}

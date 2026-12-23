@@ -2,6 +2,8 @@ package build
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -86,16 +88,31 @@ func contentType(name string) string {
 }
 
 // withServerRsc adjusts a validated request for this pipeline only.
-func (s Spec) withServerRsc(version int) *Spec {
+func (s Spec) withServerRsc(key string, packKeys []string) *Spec {
 	up := *s.CDN.Upload
-	key := s.sharedRscKey(version)
 	u, _ := url.Parse(s.CDN.PreloadRscURL) // checked by Spec.Validate
 	prefix, ok := strings.CutSuffix(u.Path, "/"+up.RscKey)
 	if !ok {
 		prefix = ""
 	}
-	u.Path = prefix + "/" + key
-	s.CDN.PreloadRscURL = u.String()
+	urlFor := func(key string) string {
+		u.Path = prefix + "/" + key
+		return u.String()
+	}
+	s.CDN.PreloadRscURL = urlFor(key)
+	for _, k := range packKeys {
+		s.CDN.BackgroundRscURLs = append(s.CDN.BackgroundRscURLs, urlFor(k))
+	}
+	if len(packKeys) > 0 {
+		// The client freezes until the last RSC in the list has downloaded.
+		// Ending with an empty one lets the rest download in the background.
+		// Its URL changes whenever theirs do, so it's never skipped as already cached.
+		sum := sha256.Sum256([]byte(strings.Join(packKeys, "\n")))
+		q := u.Query()
+		q.Set("packs", hex.EncodeToString(sum[:8]))
+		u.RawQuery = q.Encode()
+		s.CDN.BackgroundRscURLs = append(s.CDN.BackgroundRscURLs, urlFor(s.rscDoneKey()))
+	}
 	up.RscKey = key
 	s.CDN.Upload = &up
 	return &s
@@ -122,10 +139,9 @@ func (p *Pipeline) uploadCdn(ctx context.Context) error {
 
 	return p.publishRsc(ctx)
 }
-func (p *Pipeline) uploadRsc(ctx context.Context) error {
-	up := p.spec.CDN.Upload
-	p.em.Log("Uploading rsc.zip", "")
-	rsc, err := os.Open(filepath.Join(p.paths.OutDir, ArtifactRsc))
+func (p *Pipeline) uploadRsc(ctx context.Context, key, file string) error {
+	p.em.Log("Uploading "+key, "")
+	rsc, err := os.Open(filepath.Join(p.paths.OutDir, file))
 	if err != nil {
 		return err
 	}
@@ -139,12 +155,12 @@ func (p *Pipeline) uploadRsc(ctx context.Context) error {
 	if p.deps.PerServerRsc {
 		cache = "public, no-cache"
 	}
-	if err := p.putWithRetry(ctx, up.RscKey, rsc, fi.Size(), objstore.PutOptions{
+	if err := p.putWithRetry(ctx, key, rsc, fi.Size(), objstore.PutOptions{
 		ContentType: "application/zip", CacheControl: cache,
 	}); err != nil {
 		return err
 	}
-	p.em.Log(fmt.Sprintf("Uploaded rsc.zip (%s) in %s", formatBytes(fi.Size()), time.Since(start).Round(100*time.Millisecond)), "")
+	p.em.Log(fmt.Sprintf("Uploaded %s (%s) in %s", key, formatBytes(fi.Size()), time.Since(start).Round(100*time.Millisecond)), "")
 	return nil
 }
 
