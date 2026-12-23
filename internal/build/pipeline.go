@@ -87,14 +87,12 @@ type Deps struct {
 
 // Pipeline runs one build.
 type Pipeline struct {
-	spec      *Spec
-	paths     Paths
-	deps      Deps
-	em        Emitter
-	repo      *gitrepo.Repo
-	statePath string
-	state     rscState
-	resources manifest
+	spec  *Spec
+	paths Paths
+	deps  Deps
+	em    Emitter
+	repo  *gitrepo.Repo
+	rsc   []*rscPack // core first; empty without RSC tracking
 
 	// cdnBuild is buildCdn; tests replace it.
 	cdnBuild func(context.Context, Emitter) error
@@ -173,9 +171,6 @@ func errorMessage(err error) string {
 
 func (p *Pipeline) run(ctx context.Context) error {
 	p.em.Log("Starting build", "")
-	if err := p.prepareRsc(ctx); err != nil {
-		return fmt.Errorf("prepare RSC: %w", err)
-	}
 	if p.spec.MapSwitch {
 		p.em.Log("Detected map switch", "")
 	}
@@ -217,6 +212,9 @@ func (p *Pipeline) fullBuild(ctx context.Context) error {
 	}
 	if err := p.mergeTestMerges(ctx); err != nil {
 		return err
+	}
+	if err := p.prepareRsc(ctx); err != nil {
+		return fmt.Errorf("prepare RSC: %w", err)
 	}
 	// The CDN build only needs the checkout, and nothing the compiler reads
 	// comes from it (the game loads cdn-manifest.json at runtime), so it runs
@@ -326,6 +324,7 @@ func (p *Pipeline) mapSwitchBuild(ctx context.Context) error {
 	}
 	return p.sequence(ctx,
 		p.mergeTestMerges,
+		p.prepareRsc,
 		p.updateByond,
 		p.prepareBuildDir,
 		p.reuseCdnManifest,
