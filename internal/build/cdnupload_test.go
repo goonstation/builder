@@ -239,7 +239,9 @@ func TestUploadCdnPerServerRsc(t *testing.T) {
 		if err := p.prepareRsc(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		p.resources = manifest{"test": {SHA256: body}}
+		// Stand in for zipRsc, which records what the core RSC contains.
+		core := p.rsc[0]
+		core.resources = manifest{"test": {SHA256: body}}
 		if got := p.spec.CDN.PreloadRscURL; got != "https://cdn.example/files/rsc-shared/main1/rsc.zip?v=1" {
 			t.Fatalf("preload URL = %q", got)
 		}

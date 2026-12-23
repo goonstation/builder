@@ -62,6 +62,13 @@ func GenerateDefines(s *Spec, in DefinesInput) string {
 		"#define CDN_VERSION " + strconv.Itoa(s.CDN.Version),
 	}
 
+	if urls := s.CDN.BackgroundRscURLs; len(urls) > 0 {
+		quoted := make([]string, len(urls))
+		for i, u := range urls {
+			quoted[i] = dmString(u)
+		}
+		d = append(d, "#define BACKGROUND_RSC_URLS list("+strings.Join(quoted, ", ")+")")
+	}
 	if s.MapID != "" {
 		d = append(d, "#define MAP_OVERRIDE_"+s.MapID)
 	}
