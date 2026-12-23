@@ -29,8 +29,8 @@ services:
     # Don't set security_opt no-new-privileges or drop capabilities: the
     # builder needs its file capabilities to run builds as a separate user,
     # and refuses to start without them.
-    # Shutdown cancels running builds and waits up to 30s for them to stop.
-    stop_grace_period: 40s
+    # Allow the drain timeout plus 30s for cancellation and 10s of margin.
+    stop_grace_period: ${BUILDER_STOP_GRACE_PERIOD:-2m40s}
     logging:
       driver: json-file
       options:

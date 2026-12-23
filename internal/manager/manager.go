@@ -182,6 +182,10 @@ func (m *Manager) run(ctx context.Context, b *Build) {
 	logger.Info("build started", "mapSwitch", b.Spec.MapSwitch)
 
 	result := m.acquireAndRun(ctx, b, em)
+	if result.Status == events.StatusCancelled && m.ctx.Err() != nil {
+		result.Status = events.StatusFailed
+		result.Error = "builder shutting down"
+	}
 
 	// Secrets are not needed once the build has finished.
 	b.Spec.Config.Secrets = ""
@@ -221,14 +225,13 @@ func (m *Manager) acquireAndRun(ctx context.Context, b *Build, em *emitter) (res
 		}
 	}()
 
+	if ctx.Err() != nil {
+		return events.Event{Type: events.TypeResult, Status: events.StatusCancelled}
+	}
 	result = m.exec(ctx, b, em)
 	result.Type = events.TypeResult
 	if result.Status == "" {
 		result.Status = events.StatusFailed
-	}
-	if result.Status == events.StatusCancelled && m.ctx.Err() != nil {
-		result.Status = events.StatusFailed
-		result.Error = "builder shutting down"
 	}
 	return result
 }
@@ -282,12 +285,24 @@ func (m *Manager) IfAlone(b *Build, fn func()) bool {
 	return true
 }
 
+// Drain rejects new builds and waits for all accepted builds, including queued
+// ones. The caller can use Shutdown to cancel them if the deadline expires.
+func (m *Manager) Drain(ctx context.Context) error {
+	return m.stop(ctx, false)
+}
+
 // Shutdown cancels running builds and waits for them to record a result.
 func (m *Manager) Shutdown(ctx context.Context) error {
+	return m.stop(ctx, true)
+}
+
+func (m *Manager) stop(ctx context.Context, force bool) error {
 	m.mu.Lock()
 	m.shutdown = true
 	m.mu.Unlock()
-	m.cancel()
+	if force {
+		m.cancel()
+	}
 
 	done := make(chan struct{})
 	go func() {

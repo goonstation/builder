@@ -253,6 +253,13 @@ func run(logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
+	logger.Info("draining builds and downloads", "timeout", cfg.DrainTimeout)
+	drainCtx, stopDrain := context.WithTimeout(context.Background(), cfg.DrainTimeout)
+	if err := srv.Drain(drainCtx); err != nil {
+		logger.Warn("drain timeout reached, cancelling remaining builds", "err", err)
+	}
+	stopDrain()
+
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

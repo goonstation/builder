@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPerServerRsc(t *testing.T) {
@@ -51,5 +52,20 @@ func TestRscRotationConfig(t *testing.T) {
 				t.Fatal("accepted invalid configuration")
 			}
 		})
+	}
+}
+
+func TestDrainTimeout(t *testing.T) {
+	t.Setenv("BUILDER_API_TOKEN", strings.Repeat("a", 32))
+	for value, want := range map[string]time.Duration{"": 2 * time.Minute, "1m30s": 90 * time.Second, "0": 0, "-1s": 0, "bad": 0} {
+		t.Setenv("BUILDER_DRAIN_TIMEOUT", value)
+		cfg, err := Load()
+		if want == 0 {
+			if err == nil || !strings.Contains(err.Error(), "BUILDER_DRAIN_TIMEOUT") {
+				t.Errorf("%q: expected timeout error, got %v", value, err)
+			}
+		} else if err != nil || cfg.DrainTimeout != want {
+			t.Errorf("%q: expected %v, error %v", value, want, err)
+		}
 	}
 }

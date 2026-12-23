@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"goonstation-builder/internal/build"
@@ -228,4 +229,54 @@ func TestIfAlone(t *testing.T) {
 	}
 	close(release)
 	waitDone(t, a)
+}
+
+func TestDrainAcceptedBuilds(t *testing.T) {
+	for _, expire := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			release := make(chan struct{})
+			m := New(t.TempDir(), 1, 3, blockingExec(release), quiet)
+			first, err := m.Start(spec(1, "a"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			queued, err := m.Start(spec(2, "b"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- m.Drain(ctx) }()
+			synctest.Wait()
+			if _, err := m.Start(spec(3, "c")); !errors.Is(err, ErrShutdown) {
+				t.Fatalf("Start during drain: %v", err)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("drain returned early: %v", err)
+			default:
+			}
+			if expire {
+				if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("drain: %v", err)
+				}
+				if err := m.Shutdown(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				close(release)
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, b := range []*Build{first, queued} {
+				r := b.Log.Result()
+				if r == nil || (!expire && r.Status != events.StatusSucceeded) || (expire && (r.Status != events.StatusFailed || r.Error != "builder shutting down")) {
+					t.Errorf("build %s: %+v", b.ID, r)
+				}
+			}
+		})
+	}
 }

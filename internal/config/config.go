@@ -26,6 +26,8 @@ type Config struct {
 	MaxConcurrent int
 	// KeepBuilds is how many finished builds (and their artifacts) are kept per server.
 	KeepBuilds int
+	// DrainTimeout bounds the wait for accepted builds and downloads on shutdown.
+	DrainTimeout time.Duration
 	// CompileTimeout bounds the DreamMaker step.
 	CompileTimeout time.Duration
 	// NodeInstallTimeout bounds `npm install` for browserassets.
@@ -96,6 +98,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	if c.KeepBuilds, err = envInt("BUILDER_KEEP_BUILDS", 3); err != nil {
+		return nil, err
+	}
+	if c.DrainTimeout, err = envDuration("BUILDER_DRAIN_TIMEOUT", 2*time.Minute); err != nil {
 		return nil, err
 	}
 	if c.CompileTimeout, err = envDuration("BUILDER_COMPILE_TIMEOUT", 300*time.Second); err != nil {

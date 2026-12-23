@@ -20,6 +20,17 @@ Compose builds from this checkout by default. Run `docker compose up -d --build`
 
 Keep the `builder-data` volume across updates. It stores Git mirrors, runtimes, server workspaces, RSC manifests, event logs and artifacts.
 
+On SIGTERM or SIGINT the builder rejects new builds with HTTP 503 and lets running
+and queued builds finish. It keeps serving downloads until event streams and
+downloads have been idle for five seconds. An idle builder exits immediately.
+When the drain timeout expires, the builder cancels unfinished builds and allows
+up to 30 seconds for recording results and closing HTTP connections.
+
+Set `BUILDER_STOP_GRACE_PERIOD` in `.env` to at least 40 seconds longer than
+`BUILDER_DRAIN_TIMEOUT` (default Compose grace period `2m40s`). If you maintain
+a separate Compose file, update its `stop_grace_period` too. Wait for builds to
+finish before the first upgrade because the old container still cancels on stop.
+
 ## Configuration
 
 Edit `.env` and run `docker compose up -d` to apply changes. See [config.go](internal/config/config.go) for all defaults, including download mirrors and Git settings.
@@ -31,6 +42,7 @@ Edit `.env` and run `docker compose up -d` to apply changes. See [config.go](int
 | `BUILDER_DATA_DIR` | `/data` | Persistent workspace |
 | `BUILDER_MAX_CONCURRENT` | `2` | Concurrent builds across servers. Each server runs one build at a time. |
 | `BUILDER_KEEP_BUILDS` | `3` | Finished builds retained per server |
+| `BUILDER_DRAIN_TIMEOUT` | `2m` | Maximum time for accepted builds and follow-up downloads to finish on shutdown |
 | `BUILDER_COMPILE_TIMEOUT` | `300s` | DreamMaker timeout |
 | `BUILDER_NODE_INSTALL_TIMEOUT` | `300s` | npm install timeout |
 | `BUILDER_STEP_TIMEOUT` | `300s` | Other command timeouts |

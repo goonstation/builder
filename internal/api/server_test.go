@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"goonstation-builder/internal/build"
@@ -273,4 +274,24 @@ func TestCDNUploadNeedsObjectStorage(t *testing.T) {
 	if !strings.Contains(errBody["error"], "object storage is not configured") {
 		t.Fatalf("error = %q", errBody["error"])
 	}
+}
+
+func TestDrainWaitsForFollowUpDownloads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{Manager: manager.New(t.TempDir(), 1, 1, nil, slog.Default())}
+		transfer := s.trackTransfer(func(http.ResponseWriter, *http.Request) { time.Sleep(6 * time.Second) })
+		go transfer(nil, nil)
+		synctest.Wait()
+		start := time.Now()
+		go func() {
+			time.Sleep(9 * time.Second)
+			transfer(nil, nil)
+		}()
+		if err := s.Drain(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != 20*time.Second {
+			t.Fatalf("drained after %s, want 20s", elapsed)
+		}
+	})
 }

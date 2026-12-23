@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"goonstation-builder/internal/build"
@@ -37,6 +39,10 @@ type Server struct {
 	// CDNUpload reports whether object storage is configured, so specs with
 	// cdn.upload can be built.
 	CDNUpload bool
+
+	transferMu   sync.Mutex
+	transfers    int
+	lastTransfer time.Time
 }
 
 // Handler returns the API's routes.
@@ -53,15 +59,57 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /v1/health", s.health)
 	api.HandleFunc("POST /v1/builds", s.startBuild)
 	api.HandleFunc("GET /v1/builds/{id}", s.getBuild)
-	api.HandleFunc("GET /v1/builds/{id}/events", s.streamEvents)
+	api.HandleFunc("GET /v1/builds/{id}/events", s.trackTransfer(s.streamEvents))
 	api.HandleFunc("DELETE /v1/builds/{id}", s.cancelBuild)
-	api.HandleFunc("GET /v1/builds/{id}/artifacts/{name}", s.artifact)
-	api.HandleFunc("GET /v1/runtimes/byond/{file}", s.byondRuntime)
-	api.HandleFunc("GET /v1/runtimes/rustg/{file}", s.rustgRuntime)
-	api.HandleFunc("GET /v1/runtimes/byond-tracy-writer/latest.zip", s.tracyRuntime)
+	api.HandleFunc("GET /v1/builds/{id}/artifacts/{name}", s.trackTransfer(s.artifact))
+	api.HandleFunc("GET /v1/runtimes/byond/{file}", s.trackTransfer(s.byondRuntime))
+	api.HandleFunc("GET /v1/runtimes/rustg/{file}", s.trackTransfer(s.rustgRuntime))
+	api.HandleFunc("GET /v1/runtimes/byond-tracy-writer/latest.zip", s.trackTransfer(s.tracyRuntime))
 	mux.Handle("/v1/", s.auth(api))
 
 	return mux
+}
+
+// Goonhub makes separate requests for the event stream, artifacts and runtimes.
+// Health checks must not keep a draining server alive.
+func (s *Server) trackTransfer(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.transferMu.Lock()
+		s.transfers++
+		s.transferMu.Unlock()
+		defer func() {
+			s.transferMu.Lock()
+			s.transfers--
+			s.lastTransfer = time.Now()
+			s.transferMu.Unlock()
+		}()
+		next(w, r)
+	}
+}
+
+// Drain keeps the listener open for follow-up downloads until transfers have
+// been idle for five seconds or the shared drain deadline expires.
+func (s *Server) Drain(ctx context.Context) error {
+	if err := s.Manager.Drain(ctx); err != nil {
+		return err
+	}
+	const idle = 5 * time.Second
+	for {
+		s.transferMu.Lock()
+		wait := idle - time.Since(s.lastTransfer)
+		if s.transfers > 0 {
+			wait = idle
+		}
+		s.transferMu.Unlock()
+		if wait <= 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
 }
 
 func (s *Server) auth(next http.Handler) http.Handler {
