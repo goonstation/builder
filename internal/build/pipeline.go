@@ -34,6 +34,8 @@ var gameInclude = []string{
 	"libprof.so",
 	"assets", "config", "strings", "sound", "tools", "testmerges",
 	"+secret/assets", "+secret/strings", "+secret/icons",
+	// Only the mapping file
+	"+secret/tgui/secret-mapping.json",
 }
 
 // Emitter receives everything the pipeline reports.
